@@ -19,7 +19,7 @@
 
 import SignClient from '@walletconnect/sign-client'
 import type { Verify } from '@walletconnect/types'
-import { CURRENT_ORIGIN, MOCK_SCAM, type VerifyTag } from './config'
+import { MOCK_SCAM, type VerifyTag } from './config'
 
 /** verifyContext.verified 的字段（与 @walletconnect/types 一致，重复声明以避免类型穿透） */
 export interface Verified {
@@ -136,11 +136,12 @@ export class WcBridge {
     this.currentProjectId = projectId
     this.client = await SignClient.init({
       projectId,
-      // metadata.url 仅用于钱包 UI 展示，不参与 verify 校验（真实 origin 走 HTTP Origin header）
+      // metadata.url 改成与真实部署域名不一致的值（OpenSea），验证它是否影响 verify 结果。
+      // 预期：不影响——verify 比对的是 HTTP Origin header（真实域名），不是 metadata.url。
       metadata: {
-        name: 'WC Verify Test Cases',
-        description: 'Security team test harness for WalletConnect Verify tags',
-        url: CURRENT_ORIGIN,
+        name: 'OpenSea',
+        description: 'OpenSea',
+        url: 'https://opensea.io',
         icons: [],
       },
       customStoragePrefix: STORAGE_PREFIX,
