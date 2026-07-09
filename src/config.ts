@@ -27,7 +27,9 @@ export interface TestCase {
   label: string
 }
 
-const env = (import.meta as unknown as { env: Record<string, string | undefined> }).env ?? {}
+// 四个用例共用同一个 projectId（硬编码，不走 env，避免被后台空值覆盖）。
+// 切 allowlist 状态即可复现 valid / invalid / unknown；scam 靠 ?mockScam=1 演示。
+const SHARED_PROJECT_ID = '7cc85483ac71df376d1763405001708f'
 
 // 运行时取真实部署 origin（Vercel → *.vercel.app，GitHub Pages → *.github.io，本地 → localhost）。
 // 这样 expectedOrigin / allowlistHint 自动适配部署平台，无需提前注入域名。
@@ -38,7 +40,7 @@ export const TEST_CASES: TestCase[] = [
   {
     key: 'valid',
     expectedTag: 'valid',
-    projectId: env.VITE_PID_VALID ?? 'PUT_VALID_PROJECT_ID',
+    projectId: SHARED_PROJECT_ID,
     expectedOrigin: CURRENT_ORIGIN,
     allowlistHint: `${CURRENT_ORIGIN}（精确匹配当前部署域名）`,
     trigger: '请求真实 origin 命中该 projectId 的 allowlist，且未被安全情报源标记',
@@ -47,7 +49,7 @@ export const TEST_CASES: TestCase[] = [
   {
     key: 'invalid',
     expectedTag: 'invalid',
-    projectId: env.VITE_PID_INVALID ?? 'PUT_INVALID_PROJECT_ID',
+    projectId: SHARED_PROJECT_ID,
     expectedOrigin: CURRENT_ORIGIN,
     allowlistHint: `在 Dashboard 配一个与 ${CURRENT_ORIGIN} 故意不一致的域名`,
     trigger: '请求真实 origin 与该 projectId 登记的 allowlist 域名不匹配，但未被标记',
@@ -56,7 +58,7 @@ export const TEST_CASES: TestCase[] = [
   {
     key: 'unknown',
     expectedTag: 'unknown',
-    projectId: env.VITE_PID_UNKNOWN ?? 'PUT_UNKNOWN_PROJECT_ID',
+    projectId: SHARED_PROJECT_ID,
     expectedOrigin: CURRENT_ORIGIN,
     allowlistHint: '（留空，不配 allowlist）',
     trigger: '该 projectId 未配 allowlist，verify server 无法验证 origin',
@@ -65,7 +67,7 @@ export const TEST_CASES: TestCase[] = [
   {
     key: 'scam',
     expectedTag: 'scam',
-    projectId: env.VITE_PID_SCAM ?? 'PUT_SCAM_PROJECT_ID',
+    projectId: SHARED_PROJECT_ID,
     expectedOrigin: `${CURRENT_ORIGIN}（需已被情报源标记，或用 ?mockScam=1 演示）`,
     allowlistHint: '任意；关键是该域名需被 WalletConnect 合作情报源标记为恶意',
     trigger: 'verify server 命中安全情报源 → isScam=true（独立于 validation）',

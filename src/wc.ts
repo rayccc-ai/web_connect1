@@ -128,7 +128,11 @@ export class WcBridge {
 
   async init(projectId: string): Promise<void> {
     // 切换 projectId 需要重建 client（projectId 是 init 期参数）
-    if (this.client && this.currentProjectId === projectId) return
+    if (this.client && this.currentProjectId === projectId) {
+      console.log('[wc] init skip: same projectId already initialized')
+      return
+    }
+    console.log('[wc] init start, projectId =', projectId)
     this.currentProjectId = projectId
     this.client = await SignClient.init({
       projectId,
@@ -141,6 +145,8 @@ export class WcBridge {
       },
       customStoragePrefix: STORAGE_PREFIX,
     })
+    console.log('[wc] init done. relay connected?',
+      ((this.client.core?.relayer?.provider as unknown as { connected?: boolean })?.connected) ?? 'unknown')
     this.bindEvents()
   }
 
@@ -158,6 +164,8 @@ export class WcBridge {
   /** dapp 发起连接，返回 { uri, approval }；uri 给钱包扫描 */
   async connect(): Promise<{ uri: string | undefined; approval: () => Promise<unknown> }> {
     if (!this.client) throw new Error('SignClient not initialized')
+    console.log('[wc] connect: client ready, relay connected =',
+      ((this.client.core?.relayer?.provider as unknown as { connected?: boolean })?.connected) ?? 'unknown')
     const requiredNamespaces = {
       eip155: {
         methods: ['personal_sign', 'eth_sendTransaction', 'eth_signTypedData_v4'],
@@ -165,9 +173,61 @@ export class WcBridge {
         events: ['accountsChanged', 'chainChanged'],
       },
     }
-    const { uri, approval } = await this.client.connect({ requiredNamespaces })
+    // 加超时：relay 没连上时 connect() 可能无限挂起，15s 后超时报清晰错误
+    const connectP = this.client.connect({ requiredNamespaces })
+    const timeoutP = new Promise<never>((_, rej) =>
+      setTimeout(() => rej(new Error('connect() 超时 15s（relay 未连上或网络问题）')), 15000),
+    )
+    const { uri, approval } = await Promise.race([connectP, timeoutP])
+    console.log('[wc] connect returned, uri =', uri ? `${uri.slice(0, 40)}...` : '(undefined)')
     this.lastUri = uri
     return { uri, approval: approval as () => Promise<unknown> }
+  }
+
+  /**
+   * 一键重置：断开所有活跃 pairing / session，并清掉 sign-client 持久化在
+   * localStorage 的残留数据。用于解决「之前连接没断，导致下次 connect 卡住」的问题。
+   * 调用后需重新点「发起连接」生成新二维码。
+   */
+  async reset(): Promise<void> {
+    const c = this.client
+    console.log('[wc] reset start')
+    if (c) {
+      // 断开所有活跃 session
+      try {
+        const sessions = (c.session?.values ?? []) as Array<{ topic: string }>
+        for (const s of sessions) {
+          await c.disconnect({ topic: s.topic, reason: { code: 0, message: 'manual reset' } })
+          console.log('[wc] reset: disconnected session', s.topic)
+        }
+      } catch (e) { console.warn('[wc] reset: session disconnect failed', e) }
+      // 断开所有活跃 pairing（这些是 connect() 留下、还没被扫的，正是卡住的主因）
+      try {
+        const pairings = (c.pairing?.values ?? []) as Array<{ topic: string }>
+        for (const p of pairings) {
+          await c.core.pairing.disconnect({ topic: p.topic })
+          console.log('[wc] reset: disconnected pairing', p.topic)
+        }
+      } catch (e) { console.warn('[wc] reset: pairing disconnect failed', e) }
+    }
+    // 清掉 localStorage 里 sign-client 持久化的所有 key（前缀 STORAGE_PREFIX）
+    try {
+      const prefix = STORAGE_PREFIX
+      let removed = 0
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i)
+        if (key && key.startsWith(prefix)) {
+          localStorage.removeItem(key)
+          removed++
+        }
+      }
+      console.log(`[wc] reset: removed ${removed} localStorage entries (prefix=${prefix})`)
+    } catch (e) { console.warn('[wc] reset: localStorage clear failed', e) }
+    // 重置后下次 init 会被允许（currentProjectId 不变时 init 会跳过，这里强制重建）
+    this.client = undefined
+    this.currentProjectId = undefined
+    this.lastUri = undefined
+    console.log('[wc] reset done')
   }
 }
 
